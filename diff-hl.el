@@ -38,6 +38,7 @@
 ;; `diff-hl-show-hunk'       C-x v *
 ;; `diff-hl-ediff-current-hunk' C-x v e
 ;; `diff-hl-stage-current-hunk' C-x v S
+;; `diff-hl-unstage-current-hunk' C-x v U
 ;; `diff-hl-set-reference-rev'
 ;; `diff-hl-reset-reference-rev'
 ;; `diff-hl-unstage-file'
@@ -1214,6 +1215,39 @@ its end position."
       (delete-file patchfile))
     success))
 
+(defun diff-hl--work-line-to-index-line (root file-rel line)
+  "Map worktree LINE to its corresponding index line number.
+
+This uses `git diff` (index vs worktree), so it only considers the worktree
+state on disk.  Callers should ensure the buffer is saved."
+  (with-temp-buffer
+    (let ((default-directory root))
+      (process-file "git" nil (current-buffer) nil
+                    "diff" "--no-color" "--no-ext-diff" "-U0" "--" file-rel))
+    (goto-char (point-min))
+    (let ((delta 0))
+      (catch 'done
+        (while (re-search-forward diff-hunk-header-re-unified nil t)
+          (let* ((old-start (string-to-number (match-string 1)))
+                 (old-len (let ((m (match-string 2)))
+                            (if m (string-to-number m) 1)))
+                 (new-start (string-to-number (match-string 3)))
+                 (new-len (let ((m (match-string 4)))
+                            (if m (string-to-number m) 1))))
+            (cond
+             ((< line new-start)
+              (throw 'done (- line delta)))
+             ((>= line (+ new-start new-len))
+              (setq delta (+ delta (- new-len old-len))))
+             (t
+              (throw 'done
+                     (+ old-start
+                        (if (zerop old-len)
+                            0
+                          (min (- line new-start)
+                               (max 0 (1- old-len)))))))))))
+      (- line delta))))
+
 (defun diff-hl-stage-current-hunk ()
   "Stage the hunk at or near point.
 
@@ -1257,6 +1291,117 @@ Only supported with Git."
         (message "Hunk staged"))
       (unless diff-hl-show-staged-changes
         (diff-hl-update)))))
+
+(defun diff-hl-unstage-current-hunk ()
+  "Unstage the staged hunk at or near point.
+
+Only supported with Git."
+  (interactive)
+  (diff-hl--ensure-staging-supported)
+  (when (buffer-modified-p)
+    (user-error "Save buffer first for reliable unstage"))
+  (let* ((hunk (or (diff-hl-hunk-overlay-at (point))
+                   (diff-hl-search-next-hunk nil (point))
+                   (diff-hl-search-next-hunk t (point))))
+         (hunk-beg-pos (and hunk (overlay-start hunk)))
+         (hunk-end-pos (and hunk (overlay-end hunk)))
+         (line-beg (and hunk-beg-pos (line-number-at-pos hunk-beg-pos)))
+         (line-end (and hunk-end-pos
+                        (line-number-at-pos (max hunk-beg-pos (1- hunk-end-pos)))))
+         (file buffer-file-name)
+         (root (or (ignore-errors (vc-root-dir))
+                   default-directory))
+         (file-rel (and file (file-relative-name file root)))
+         (idx-beg (and file-rel line-beg
+                       (diff-hl--work-line-to-index-line root file-rel line-beg)))
+         (idx-end (and file-rel line-end
+                       (diff-hl--work-line-to-index-line root file-rel line-end)))
+         (dest-buffer (get-buffer-create " *diff-hl-unstage*"))
+         (apply-buffer (get-buffer-create "*diff-hl-unstage-apply*"))
+         success)
+    (unless (and file hunk idx-beg idx-end)
+      (user-error "No hunk at point"))
+    (let ((idx-min (min idx-beg idx-end))
+          (idx-max (max idx-beg idx-end))
+          (orig-pos (point)))
+      (with-current-buffer dest-buffer
+        (let ((inhibit-read-only t))
+          (setq buffer-read-only nil)
+          (erase-buffer)))
+      (let ((default-directory root))
+        (let ((status (process-file "git" nil dest-buffer nil
+                                    "diff" "--no-color" "--no-ext-diff"
+                                    "--cached" "-p" "-U3" "--" file-rel)))
+          (unless (zerop status)
+            (pop-to-buffer dest-buffer)
+            (error "git diff --cached failed (%s)" status))))
+      (with-current-buffer dest-buffer
+        (diff-mode)
+        (goto-char (point-min))
+        (when (zerop (buffer-size))
+          (user-error "No staged changes in this file"))
+        (unless (re-search-forward diff-hunk-header-re-unified nil t)
+          (pop-to-buffer dest-buffer)
+          (user-error "No staged text hunks for this file (see *diff-hl-unstage*)"))
+        (let ((first-hunk-pos nil)
+              (chosen-pos nil)
+              (prev-pos nil))
+          (goto-char (point-min))
+          (catch 'done
+            (while (re-search-forward diff-hunk-header-re-unified nil t)
+              (let* ((pos (match-beginning 0))
+                     (start (string-to-number (match-string 3)))
+                     (len (let ((m (match-string 4)))
+                            (if m (string-to-number m) 1)))
+                     (end (if (zerop len) start (+ start len -1))))
+                (unless first-hunk-pos
+                  (setq first-hunk-pos pos))
+                (when (<= start idx-min)
+                  (setq prev-pos pos))
+                (when (if (zerop len)
+                          (and (<= idx-min start) (<= start (1+ idx-max)))
+                        (and (<= start idx-max) (<= idx-min end)))
+                  (setq chosen-pos pos)
+                  (throw 'done t)))))
+          (setq chosen-pos (or chosen-pos prev-pos first-hunk-pos))
+          (goto-char chosen-pos)
+          (let ((inhibit-read-only t))
+            (let* ((hunk-beg (save-excursion (diff-beginning-of-hunk) (point)))
+                   (hunk-end (save-excursion (diff-end-of-hunk) (point))))
+              (delete-region hunk-end (point-max))
+              (when first-hunk-pos
+                (delete-region first-hunk-pos hunk-beg)))))
+        (with-current-buffer apply-buffer
+          (let ((inhibit-read-only t))
+            (setq buffer-read-only nil)
+            (erase-buffer)))
+        (let ((default-directory root)
+              (stderr-file (make-temp-file "diff-hl-unstage-")))
+          (unwind-protect
+              (let ((status (call-process-region (point-min) (point-max)
+                                                 "git" nil
+                                                 (list apply-buffer stderr-file)
+                                                 nil
+                                                 "apply" "--cached" "--reverse")))
+                (cond
+                 ((zerop status)
+                  (setq success t))
+                 (t
+                  (when (and (file-exists-p stderr-file)
+                             (< 0 (file-attribute-size (file-attributes stderr-file))))
+                    (with-current-buffer apply-buffer
+                      (let ((inhibit-read-only t))
+                        (goto-char (point-max))
+                        (insert "\n")
+                        (insert-file-contents stderr-file))))
+                  (pop-to-buffer apply-buffer)
+                  (error "git apply --cached --reverse failed (%s)" status))))
+            (ignore-errors (delete-file stderr-file)))))
+      (when success
+        (message "Hunk unstaged")
+        (unless diff-hl-show-staged-changes
+          (diff-hl-update))
+        (goto-char orig-pos)))))
 
 (defun diff-hl-unstage-file ()
   "Unstage all changes in the current file.
@@ -1366,6 +1511,7 @@ Pops up a diff buffer that can be edited to choose the changes to stage."
     (define-key map "{" 'diff-hl-show-hunk-previous)
     (define-key map "}" 'diff-hl-show-hunk-next)
     (define-key map "S" 'diff-hl-stage-dwim)
+    (define-key map "U" 'diff-hl-unstage-current-hunk)
     map))
 (fset 'diff-hl-command-map diff-hl-command-map)
 
