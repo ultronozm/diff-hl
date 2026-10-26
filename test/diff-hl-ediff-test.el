@@ -139,5 +139,68 @@
       (should-not (advice-member-p #'diff-hl-ediff--setup-windows
                                   'ediff-setup-windows)))))
 
+(ert-deftest diff-hl-ediff-pauses-for-ordinary-session ()
+  (diff-hl-ediff-test--with-file
+    (diff-hl-ediff-mode 1)
+    (let* ((source (current-buffer))
+           (background diff-hl-ediff--control)
+           (contents (buffer-string))
+           (ediff-window-setup-function #'ediff-setup-windows-plain)
+           (ordinary (diff-hl-ediff-current-hunk)))
+      (unwind-protect
+          (progn
+            (should (buffer-live-p ordinary))
+            (should-not (buffer-live-p background))
+            (should (window-live-p
+                     (buffer-local-value 'ediff-window-B ordinary)))
+            (with-current-buffer source
+              (should diff-hl-ediff-mode)
+              (should diff-hl-ediff--suspended)
+              ;; Indicator updates and navigation must not restart the hidden
+              ;; session while ordinary Ediff is still using this buffer.
+              (run-hooks 'diff-hl-after-update-hook)
+              (diff-hl-ediff--navigate)
+              (should-not diff-hl-ediff--control))
+            (with-current-buffer ordinary
+              (let ((ediff-keep-variants t))
+                (ediff-really-quit nil)))
+            (with-current-buffer source
+              (should (timerp diff-hl-ediff--timer))
+              (diff-hl-ediff--refresh-safely source)
+              (should diff-hl-ediff-mode)
+              (should-not diff-hl-ediff--suspended)
+              (should (buffer-live-p diff-hl-ediff--control))
+              (should (equal contents (buffer-string)))
+              (should (buffer-modified-p))))
+        (when (buffer-live-p ordinary)
+          (with-current-buffer ordinary
+            (let ((ediff-keep-variants t))
+              (ediff-really-quit nil))))))))
+
+(ert-deftest diff-hl-ediff-does-not-pause-for-unrelated-session ()
+  (diff-hl-ediff-test--with-file
+    (diff-hl-ediff-mode 1)
+    (let ((source (current-buffer))
+          (background diff-hl-ediff--control)
+          (a (generate-new-buffer " *diff-hl-test-A*"))
+          (b (generate-new-buffer " *diff-hl-test-B*"))
+          (ediff-window-setup-function #'ediff-setup-windows-plain)
+          ordinary)
+      (unwind-protect
+          (progn
+            (with-current-buffer a (insert "old\n"))
+            (with-current-buffer b (insert "new\n"))
+            (setq ordinary (ediff-buffers a b))
+            (with-current-buffer source
+              (should-not diff-hl-ediff--suspended)
+              (should (eq background diff-hl-ediff--control))
+              (should (buffer-live-p background))))
+        (when (buffer-live-p ordinary)
+          (with-current-buffer ordinary
+            (let ((ediff-keep-variants t))
+              (ediff-really-quit nil))))
+        (kill-buffer a)
+        (kill-buffer b)))))
+
 (provide 'diff-hl-ediff-test)
 ;;; diff-hl-ediff-test.el ends here
