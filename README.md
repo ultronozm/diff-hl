@@ -25,6 +25,12 @@ The package also contains auxiliary modes:
   recent one. Also, you could use `diff-hl-set-reference-rev` to set
   it to any revision, see its docstring for details.
 * `diff-hl-flydiff-mode` implements highlighting changes on the fly.
+* `diff-hl-ediff-mode` shows Ediff highlighting in the working buffer,
+  with no comparison windows. Hunk navigation also selects and refines the
+  corresponding Ediff difference. Enable `diff-hl-mode` first, then toggle
+  this mode with `M-x diff-hl-ediff-mode`. Edits and indicator updates refresh
+  the comparison after 0.3 idle seconds. Disable it before running ordinary
+  Ediff on the same buffer.
 * `diff-hl-show-hunk-mouse-mode` makes fringe and margin react to
   mouse clicks to show the corresponding hunk. That's the alternative
   to using `diff-hl-show-hunk` and friends.
