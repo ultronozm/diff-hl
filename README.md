@@ -29,8 +29,8 @@ The package also contains auxiliary modes:
   with no comparison windows. Hunk navigation also selects and refines the
   corresponding Ediff difference. Enable `diff-hl-mode` first, then toggle
   this mode with `M-x diff-hl-ediff-mode`. Edits and indicator updates refresh
-  the comparison after 0.3 idle seconds. Disable it before running ordinary
-  Ediff on the same buffer.
+  the comparison after 0.3 idle seconds. Ordinary Ediff temporarily pauses
+  background highlighting in its buffers; it resumes after Ediff quits.
 * `diff-hl-show-hunk-mouse-mode` makes fringe and margin react to
   mouse clicks to show the corresponding hunk. That's the alternative
   to using `diff-hl-show-hunk` and friends.
