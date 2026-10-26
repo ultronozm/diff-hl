@@ -1,5 +1,6 @@
 EMACS ?= emacs
 SOURCES=diff-hl.el
+SOURCES+=diff-hl-ediff.el
 SOURCES+=diff-hl-amend.el
 SOURCES+=diff-hl-dired.el
 SOURCES+=diff-hl-flydiff.el
@@ -15,7 +16,7 @@ RM ?= rm -f
 all: compile test
 
 test:
-	$(EMACS) -batch -L . -l test/diff-hl-test.el -l test/diff-hl-adjust-test.el -f ert-run-tests-batch-and-exit
+	$(EMACS) -batch -L . -l test/diff-hl-test.el -l test/diff-hl-adjust-test.el -l test/diff-hl-ediff-test.el -f ert-run-tests-batch-and-exit
 
 compile:
 	$(EMACS) -batch -L . -f batch-byte-compile $(SOURCES)

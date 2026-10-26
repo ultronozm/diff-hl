@@ -735,6 +735,9 @@ Return a list of line overlays used."
               (proc (get-buffer-process buf)))
     (set-process-query-on-exit-flag proc nil)))
 
+(defvar diff-hl-after-update-hook nil
+  "Hook run in each buffer after its diff-hl indicators are updated.")
+
 (defun diff-hl--update ()
   (let* ((orig (current-buffer))
          (cc (diff-hl-changes))
@@ -766,7 +769,8 @@ Return a list of line overlays used."
                       (when changes
                         (diff-hl--update-overlays changes reuse)))
                     (unless (or changes ref-changes)
-                      (diff-hl--autohide-margin)))))))))))))
+                      (diff-hl--autohide-margin))
+                    (run-hooks 'diff-hl-after-update-hook))))))))))))
 
 (defun diff-hl--resolve (value-or-buffer cb)
   (if (listp value-or-buffer)
@@ -1187,6 +1191,9 @@ its end position."
           (when (and o (= (overlay-start o) (point)))
             (throw 'found o)))))))
 
+(defvar diff-hl-after-navigation-hook nil
+  "Hook run after moving to a hunk with diff-hl navigation commands.")
+
 (defun diff-hl-next-hunk (&optional backward)
   "Go to the beginning of the next hunk in the current buffer."
   (interactive)
@@ -1195,7 +1202,8 @@ its end position."
       (user-error "No further hunks found"))
     (goto-char (overlay-start overlay))
     (when diff-hl-next-previous-hunk-auto-recenter
-      (recenter))))
+      (recenter))
+    (run-hooks 'diff-hl-after-navigation-hook)))
 
 (defun diff-hl-previous-hunk ()
   "Go to the beginning of the previous hunk in the current buffer."
